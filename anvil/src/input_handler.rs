@@ -15,7 +15,7 @@ use smithay::{
     },
     desktop::{WindowSurfaceType, layer_map_for_output},
     input::{
-        keyboard::{FilterResult, Keysym, ModifiersState, keysyms as xkb},
+        keyboard::{FilterResult, KeyboardHandle, Keysym, ModifiersState, keysyms as xkb},
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
         pointer::{
             GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent,
@@ -142,14 +142,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let mut suppressed_keys = self.suppressed_keys.clone();
         let keyboard = self.seat.get_keyboard().unwrap();
 
-        self.key_repeat.key_event(
-            &keyboard,
-            keycode,
-            state,
-            time,
-            |state: &mut Self, keycode, time| state.on_key_repeat(keycode, time),
-        );
-
         for layer in self.layer_shell_state.layer_surfaces().rev() {
             let exclusive = layer.with_cached_state(|data| {
                 data.keyboard_interactivity == KeyboardInteractivity::Exclusive
@@ -162,7 +154,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 });
                 if let Some(surface) = surface {
                     keyboard.set_focus(self, Some(surface.into()), serial);
-                    keyboard.input::<(), _>(self, keycode, state, serial, time, |_, _, _| {
+                    keyboard.input::<(), _>(self, keycode, state, serial, time, |data, _, _| {
+                        data.update_key_repeat(&keyboard, keycode, state, time);
                         FilterResult::Forward
                     });
                     return KeyAction::None;
@@ -181,7 +174,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             .unwrap_or(false);
 
         let action = keyboard
-            .input(self, keycode, state, serial, time, |_, modifiers, handle| {
+            .input(self, keycode, state, serial, time, |data, modifiers, handle| {
+                data.update_key_repeat(&keyboard, keycode, state, time);
+
                 let keysym = handle.modified_sym();
 
                 debug!(
@@ -224,6 +219,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
         self.suppressed_keys = suppressed_keys;
         action
+    }
+
+    fn update_key_repeat(
+        &mut self,
+        keyboard: &KeyboardHandle<Self>,
+        keycode: smithay::input::keyboard::Keycode,
+        state: KeyState,
+        time: InputTime,
+    ) {
+        self.key_repeat.key_event(
+            keyboard,
+            keycode,
+            state,
+            time,
+            |state: &mut Self, keycode, time| state.on_key_repeat(keycode, time),
+        );
     }
 
     fn on_key_repeat(&mut self, keycode: smithay::input::keyboard::Keycode, time: InputTime) {
